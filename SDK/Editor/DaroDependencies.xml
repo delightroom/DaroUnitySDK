@@ -7,31 +7,14 @@
         libraries are pinned transitively by each artifact's metadata.
         1:1 lock rule: one Daro version pins the full sub-network set.
 
-        iOS: DaroObjCBridge — 통합 SDK 의 ObjC 표면 래퍼 xcframework.
-             CocoaPods trunk 좌표 (임시 `:http =>` / `:podspec =>` 배선 없음).
-             Unity shim 이 ObjC++ 라 Swift-only 인 DaroAds 가 아니라 이 브리지를
-             문다 — DaroAds 를 같이 선언하면 중복 설치된다.
-
-             2.0.9-rc.1 은 preload API ( `initWithAdUnitKey:...preload:`,
-             `bannerViewDidPreload:` 등 ) 와 adUnitKey 이름이 함께 든
-             첫 trunk 빌드다. iOS shim 이 둘 다 쓰므로 그보다 낮은 브리지로는
-             컴파일되지 않는다 ( 2.0.6-rc.1 은 preload 만, 2.0.7 / 2.0.8 은 preload
-             없이 발행됐다 ). 배포 때의 실제 버전은 배포 입력
-             `dependency_versions` 가 정한다.
-
-             podspec 이 27개를 전이로 물고 온다: Google-Mobile-Ads-SDK +
-             AppLovinSDK + 13개 네트워크의 AdMob·MAX 짝 어댑터(Facebook/
-             ByteDance/InMobi/Fyber/IronSource/Vungle/Mintegral/Moloco/Line/
-             UnityAds/PubMatic + Verve(MAX 단독)). 1:1 lock 규칙대로 여기서는
-             최상위 하나만 선언한다.
-
-             static_framework: true, 최소 iOS 13.0. `preserve_paths 'Scripts/*'`
-             로 정본 훅 daro_integration_key.rb 와 daro CLI 가 실려 온다. order 45 가
-             Podfile 에 post_install 을 걸고 pod install(order 50) 이 주입한다.
-
-             레거시 DaroMObjCBridge 1.1.64 는 이전 세대다 — dynamic framework
-             에 AmazonPublisherServicesSDK 를 물었고, 통합 세트는 APS 를
-             제외한다.
+        iOS: SwiftPM product DaroObjCBridgeAds from the public daro-ios-sdk
+             release. Its manifest pins the bridge and mediation dependencies.
+             Keep only this top-level product: adding DaroAds duplicates binaries.
+             The bridge artifact also ships Scripts/daro; the iOS export hook
+             resolves the package and uses that tool to inject integration keys
+             into the source Info.plist before Xcode builds/signs the app.
+             The selected release also provides preload and adUnitKey APIs
+             used by the Objective-C++ shim.
 
         Android: so.daro:daro-sdk on Maven Central — unified SDK 2.0.
                  AdMob + MAX mediation coexist in the single artifact (no
@@ -68,11 +51,11 @@
 
                  Consumer app minSdk 23.
     -->
-    <iosPods>
-        <iosPod name="DaroObjCBridge" version="2.1.2" />
-    </iosPods>
+    <remoteSwiftPackage url="https://github.com/delightroom/daro-ios-sdk.git" version="2.1.3">
+        <swiftPackage name="DaroObjCBridgeAds" />
+    </remoteSwiftPackage>
     <androidPackages>
-        <androidPackage spec="so.daro:daro-sdk:2.1.2">
+        <androidPackage spec="so.daro:daro-sdk:2.1.2-rc.1">
             <repositories>
                 <repository>https://artifacts.applovin.com/android</repository>
                 <repository>https://artifact.bytedance.com/repository/pangle</repository>

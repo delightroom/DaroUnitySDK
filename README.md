@@ -15,14 +15,17 @@ The recommended installation path is the bootstrap installer.
 
 ## Requirements
 
-- Unity 2021.3 LTS or newer
+- Android: Unity 2021.3 LTS or newer; iOS: Unity 2022.3 LTS or newer
 - Android Build Support and/or iOS Build Support for your target platforms
+- iOS export: macOS with Xcode installed and selected via `xcode-select`
 - EDM4U, installed by the bootstrap installer
 
 ## Dependencies
 
 - Android uses a prebuilt Unity wrapper AAR plus native mediation dependencies resolved by EDM4U.
-- iOS dependencies are resolved through EDM4U/CocoaPods during Xcode project generation.
+- iOS dependencies are resolved through EDM4U/SwiftPM during Xcode project generation. Enable Swift Package Manager in the iOS Resolver settings (EDM4U 1.2.187+). Export to a fresh folder when migrating from CocoaPods.
+
+For iOS projects without other CocoaPods dependencies, set **CocoaPods Integration → None** in **Assets → External Dependency Manager → iOS Resolver → Settings**. Disable automatic CocoaPods tool installation and empty Podfile generation, keep Podfile Generation enabled for EDM4U's dependency XML loading, then restart the Editor. Daro itself does not require CocoaPods. If another plugin needs Pods, keep its CocoaPods integration enabled. See [resolve troubleshooting](Documentation~/troubleshooting.md#edm4u--swiftpm--android-gradle-resolve-failures).
 
 ## Supported ad formats
 

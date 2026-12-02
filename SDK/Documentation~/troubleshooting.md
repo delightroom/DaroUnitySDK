@@ -112,9 +112,11 @@ As mentioned under No-fill — daro iOS Native ad mediation retries up to ~10 ti
 
 Xcode 16 has tightened code-signature validation. A vendored dynamic xcframework whose embedded vendor certificate has been revoked will fail the `builtin-process-xcframework` step at archive time.
 
-The SDK's Xcode post-process step handles this automatically:
+For frameworks installed by other plugins through CocoaPods, the SDK's Xcode post-process step handles this automatically:
 - It strips invalid vendor `_CodeSignature` directories before the build copies the framework.
 - The Xcode "CodeSignOnCopy" embed phase then re-signs the framework with your developer certificate.
+
+Daro's SwiftPM artifacts are managed by Xcode and are not modified by this CocoaPods compatibility step. If Xcode rejects a SwiftPM artifact's vendor signature, report the package name and version so its publisher can provide a corrected artifact.
 
 If you still see a code-signing error:
 - Check the Unity Console for a `[Daro:Build]` log line confirming the post-process step ran.
@@ -127,16 +129,17 @@ If a Release build fails in a `safedk*` or `process...Manifest` task with a Conf
 
 **Disabled** writes `false`. **Preserve existing setting** leaves the current Gradle value intact; it does not undo a previous explicit choice. New and existing Settings assets default to preserving the current value. This setting does not change the global Configuration Cache flag or iOS configuration.
 
-### EDM4U / CocoaPods / Android Gradle resolve failures
+### EDM4U / SwiftPM / Android Gradle resolve failures
 
-The SDK declares all native dependencies in `SDK/Editor/DaroDependencies.xml`. EDM4U (External Dependency Manager for Unity) reads that file and resolves the underlying maven artifacts (Android) and pods (iOS). You do not need to add anything to `mainTemplate.gradle` or to a Podfile.
+`SDK/Editor/DaroDependencies.xml` declares the native dependencies. EDM4U resolves Maven artifacts on Android and adds `DaroObjCBridgeAds` from SwiftPM on iOS. Daro does not require a Podfile.
 
-If you see "could not find library" / "pod not found":
-1. **Run a force resolve.** Editor menu: **Assets → External Dependency Manager → Android Resolver → Force Resolve** (and the iOS equivalent).
-2. **Confirm EDM4U is installed.** It's a hard dependency of the SDK; if your project predates the SDK's import flow it might be missing. The Daro Integration Manager will warn you.
-3. **Clean Library/ and reopen Unity.** Stale resolver caches sometimes pin to an older Daro version.
+For iOS, use Unity 2022.3 LTS or newer, EDM4U 1.2.187 or newer, and enable **Assets → External Dependency Manager → iOS Resolver → Settings → Swift Package Manager**. Export to a fresh folder after migrating from CocoaPods; an old workspace can retain obsolete Pods linkage.
 
-Never hand-edit Gradle or Podfile to "fix" a missing dependency. The SDK's `DaroDependencies.xml` is the canonical source; if it's missing something, the bug is in the SDK manifest, not in your project.
+EDM4U can invoke CocoaPods even when no Pod dependencies are declared. For a project using only SwiftPM, set **CocoaPods Integration → None**, disable automatic CocoaPods tool installation and empty Podfile generation, and restart the Editor. Keep **Podfile Generation** enabled: EDM4U 1.2.187 also uses that setting to load dependency XML at startup. If another plugin declares Pods, keep CocoaPods integration enabled for that plugin. Daro does not change these shared resolver settings automatically.
+
+Run iOS export on macOS with Xcode selected through `xcode-select`. The export resolves packages with Xcode and invokes the key tool included in the verified bridge artifact to populate the source `Info.plist`. A failed package resolution or key injection stops the export. Check network access to the package repositories and the iOS INTEGRATION KEY, then export again. Do not manually add DaroAds alongside DaroObjCBridgeAds: both contain the same native SDK.
+
+For Android, use **Assets → External Dependency Manager → Android Resolver → Force Resolve**. Do not hand-edit Gradle to repair missing dependencies; the SDK manifest owns the dependency set.
 
 ### Settings keys aren't reaching the device
 

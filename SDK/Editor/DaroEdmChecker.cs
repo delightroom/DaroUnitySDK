@@ -1,5 +1,8 @@
 using System;
 using System.Reflection;
+using Daro.Internal;
+using UnityEditor.Build;
+using UnityEngine;
 using UnityEditor;
 
 namespace Daro.Editor
@@ -11,7 +14,7 @@ namespace Daro.Editor
     //
     // Three force-resolve entry points:
     //   - TryForceResolveAndroid   — IM window's Android button + build hook auto-trigger for Android target
-    //   - TryForceResolveIos       — IM window's iOS button + build hook auto-trigger for iOS target
+    //   - TryForceResolveIos       — validates iOS setup and explains export-time resolution
     //   - TryForceResolveFor(target) — dispatcher used by build hook so a single-platform build
     //                                  only resolves that platform's deps (no double work)
     //
@@ -26,7 +29,6 @@ namespace Daro.Editor
         private const string AndroidResolverType = "GooglePlayServices.PlayServicesResolver, Google.JarResolver";
         private const string AndroidResolverMethod = "MenuResolve";
         private const string IosResolverType = "Google.IOSResolver, Google.IOSResolver";
-        private const string IosResolverMethod = "MenuInstallCocoapods";
 
         // EDM4U presence detection — used by Validator for EDM_MISSING Fail and
         // by the IM window's status panel.
@@ -51,12 +53,30 @@ namespace Daro.Editor
         internal static void TryForceResolveAndroid()
             => InvokeStatic(AndroidResolverType, AndroidResolverMethod);
 
+        internal static void ValidateIosEnvironment()
+        {
+            var type = Type.GetType(IosResolverType);
+            var enabled = type?.GetProperty("SwiftPackageManagerEnabled",
+                BindingFlags.Static | BindingFlags.Public)?.GetValue(null);
+            ValidateIosEnvironment(Application.unityVersion, enabled is bool value && value);
+        }
+
+        internal static void ValidateIosEnvironment(string unityVersion, bool swiftPackagesEnabled)
+        {
+            var parts = unityVersion.Split('.');
+            if (parts.Length < 2 || !int.TryParse(parts[0], out var major) ||
+                !int.TryParse(parts[1], out var minor) || major < 2022 || (major == 2022 && minor < 3))
+                throw new BuildFailedException("[Daro] iOS SwiftPM integration requires Unity 2022.3 LTS or newer.");
+            if (!swiftPackagesEnabled)
+                throw new BuildFailedException("[Daro] iOS requires EDM4U 1.2.187 or newer with Swift Package Manager enabled. " +
+                    "Enable it in Assets > External Dependency Manager > iOS Resolver > Settings.");
+        }
+
         internal static void TryForceResolveIos()
         {
-#if !UNITY_EDITOR_WIN
-            InvokeStatic(IosResolverType, IosResolverMethod);
-#endif
-            // Windows: CocoaPods isn't available — silent no-op by compile-time guard.
+            ValidateIosEnvironment();
+            DaroLog.Info("Build", "iOS Swift packages are resolved when Unity exports the Xcode project. " +
+                "Build for iOS to resolve Daro dependencies.");
         }
 
         // Dispatcher used by build hook (auto-trigger before validator) and by IM

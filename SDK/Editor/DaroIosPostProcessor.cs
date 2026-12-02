@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Daro.Internal;
 using UnityEditor;
 using UnityEditor.Build;
@@ -16,87 +15,20 @@ using UnityEditor.iOS.Xcode.Extensions;
 
 namespace Daro.Editor
 {
-    // iOS post-build hook (callbackOrder = 50). EDM4U IOSResolver runs at ~45,
-    // so by the time we mutate the project tree, all Pod-driven changes are
-    // settled.
-    //
-    // Info.plist additive injection — NSUserTrackingUsageDescription /
-    // SKAdNetworkItems (merged with any existing list). All injections are
-    // *additive only* — existing non-empty consumer values survive untouched.
-    // The SDK never injects an ATS (NSAppTransportSecurity) exception: MAX
-    // requires none, and weakening app-wide transport security is the
-    // consumer's call.
-    //
-    // INTEGRATION KEY 는 여기서 다루지 않는다 — order 45 의
-    // PrepareIntegrationKey 가 봉투를 심고 Podfile 에 훅을 건다.
-    //
-    // INTEGRATION KEY 봉투를 사용하므로 Copy Bundle Resources 로 배달할
-    // 별도 키파일은 없다.
-    //
-    // The plist branch is automatically tested via ApplyPlistChanges seam.
+    // EDM4U owns SwiftPM product references. This hook resolves them before
+    // injecting credentials into the source plist, before Xcode signs the app.
     public static class DaroIosPostProcessor
     {
-        // -- INTEGRATION KEY 준비 (callbackOrder 45) ------------------------
-        //
-        // EDM4U 의 `pod install`(order 50) 이 소비할 두 가지를 그 전에 놓는다.
-        //   1. 소스 Info.plist 의 `DaroIntegrationKey` — 봉투 암호문
-        //   2. Podfile 의 `post_install` — pod 에 실려 온 정본 훅을 부른다
-        //
-        // 그러면 평문 네 값(GADApplicationIdentifier / DaroAppKey /
-        // DaroAppLovinSdkKey / DaroAppLovinAdReviewKey)은 `pod install` 중에
-        // 정본 훅이 심는다. 암호문은 지우지 않는다 — 런타임 해제 경로가 쓴다.
-        //
-        // **왜 우리가 CLI 를 직접 부르지 않나** — 정본은 pod 에 함께 실려 오는
-        // `Scripts/daro_integration_key.rb` 이고 RN·Flutter 가 그것을 쓴다.
-        // Podfile 에 걸어두면 주입이 Unity 빌드가 아니라 `pod install` 을
-        // 따라다닌다 — EDM4U 의 pod install 을 끄고 CI 가 나중에 따로 돌리는
-        // 구성에서도 그대로 동작한다. 우리가 프로세스를 띄우면 그 구성에서
-        // 주입이 통째로 빠진다.
-        //
-        // **왜 45 인가** — 실측(빈 훅을 여러 order 에 꽂아 확인)하면 Podfile 은
-        // order 41 시점에 이미 있고 `Pods/` 는 50 이후에 생긴다. 41~49 가 통째로
-        // 비어 있어 그 사이면 어디든 된다.
-        //
-        // **왜 봉투를 50 이 아니라 여기서 심나** — 정본 훅은 `--key` 없이 CLI 를
-        // 불러 plist 의 `DaroIntegrationKey` 를 읽는다. 우리 order 50 과 EDM4U 의
-        // pod install 이 둘 다 50 이라 상대 순서가 정의돼 있지 않다. 45 에 심으면
-        // 어느 쪽이 먼저 돌든 훅이 읽을 값이 있다.
-        //
-        // 키 주입은 Xcode 빌드 페이즈 대신 내보내기 시점에 처리한다.
-        // 산출물 plist 를 매 빌드 고치면 코드 서명이 깨진다 — Info.plist 의
-        // SHA-256 이 CodeDirectory 특별 슬롯 -1 에 박히는데 페이즈는 매 빌드
-        // 돌고 CodeSign 은 건너뛰어, 기기 설치가 거부된다.
         [PostProcessBuild(45)]
         public static void PrepareIntegrationKey(BuildTarget target, string pathToBuiltProject)
         {
             if (target != BuildTarget.iOS) return;
-
             var settings = DaroSettingsLocator.FindOrNull();
-            if (settings == null) return;                                      // validator already blocked
-            if (string.IsNullOrWhiteSpace(settings.iosIntegrationKey)) return; // 같은 이유
-
+            if (settings == null || string.IsNullOrWhiteSpace(settings.iosIntegrationKey)) return;
             WriteIntegrationKeyEnvelope(settings.iosIntegrationKey,
-                                        Path.Combine(pathToBuiltProject, "Info.plist"));
-
-            var podfilePath = Path.Combine(pathToBuiltProject, "Podfile");
-            if (!File.Exists(podfilePath))
-            {
-                // 던지지 않는다 — Podfile 이 없다는 것은 EDM4U 가 꺼져 있다는
-                // 뜻이고, 그러면 광고 SDK 자체가 안 붙어 이 키 하나가 문제인
-                // 상황이 아니다. 다만 조용히 넘기지도 않는다.
-                DaroLog.Warn("Build",
-                    "Podfile not found — the INTEGRATION KEY will not be unlocked. " +
-                    "Injection ships as a CocoaPods post_install hook inside the Daro pod, " +
-                    "so it needs EDM4U's iOS Resolver (Podfile generation) enabled.");
-                return;
-            }
-
-            var patched = AddIntegrationKeyPostInstall(File.ReadAllText(podfilePath));
-            if (patched != null) File.WriteAllText(podfilePath, patched);
+                Path.Combine(pathToBuiltProject, "Info.plist"));
         }
 
-        // 봉투 암호문만 심는다. 평문 네 값은 `pod install` 중에 정본 훅이 채운다 —
-        // 해제 시크릿은 네이티브 도구에만 있고 Editor 는 복호화하지 않는다.
         internal static void WriteIntegrationKeyEnvelope(string envelope, string plistFullPath)
         {
             var plist = new PlistDocument();
@@ -105,100 +37,123 @@ namespace Daro.Editor
             plist.WriteToFile(plistFullPath);
         }
 
-        internal const string PodfileHookMarker = "# >>> Daro INTEGRATION KEY >>>";
-
-        // Podfile 에 정본 훅 호출을 심는다. 이미 있으면 null 을 돌려준다.
-        //
-        // `post_install` 은 Podfile 에 **하나만** 둘 수 있다 — 두 번 선언하면
-        // CocoaPods 가 `Specifying multiple post_install hooks is unsupported` 로
-        // 죽는다. 그래서 있으면 그 블록 안에 끼워 넣고, 없을 때만 새로 만든다.
-        internal static string AddIntegrationKeyPostInstall(string podfile)
-        {
-            if (podfile.Contains(PodfileHookMarker)) return null;   // 이미 걸려 있다
-
-            var existing = Regex.Match(
-                podfile,
-                @"^([ \t]*)post_install\s+do\s*\|\s*([A-Za-z_]\w*)\s*\|[ \t]*$",
-                RegexOptions.Multiline);
-
-            if (!existing.Success)
-            {
-                // `post_install` 자체가 없으면 우리 블록을 새로 붙인다.
-                var block = "\npost_install do |installer|\n" + HookBody("installer", "  ") + "end\n";
-                return podfile.TrimEnd('\n') + "\n" + block;
-            }
-
-            // 소비자(또는 다른 플러그인)의 블록이 이미 있다. 그 안에 끼운다 —
-            // 블록 변수 이름이 `installer` 가 아닐 수 있으므로 잡아서 쓴다.
-            var indent = existing.Groups[1].Value + "  ";
-            var installerVar = existing.Groups[2].Value;
-            var insertAt = existing.Index + existing.Length;
-            return podfile.Substring(0, insertAt) + "\n" +
-                   HookBody(installerVar, indent).TrimEnd('\n') +
-                   podfile.Substring(insertAt);
-        }
-
-        private static string HookBody(string installerVar, string indent)
-        {
-            // 경로를 박지 않는다 — 이 훅이 실리는 pod 이름과 깊이가 채널마다
-            // 다르다(공개 zip 은 `Scripts/`, 내부 스펙 레포는 `<pod>/<버전>/Scripts/`).
-            // `__dir__`(Podfile 위치)에 앵커한다 — 상대경로는 `pod install` 의
-            // CWD 를 타는데 하위 디렉토리나 `--project-directory` 로도 호출된다.
-            return
-                indent + PodfileHookMarker + "\n" +
-                indent + "hook = Dir.glob(File.expand_path('Pods/*/**/Scripts/daro_integration_key.rb', __dir__)).first\n" +
-                indent + "raise '[Daro] INTEGRATION KEY hook missing from the Daro pod' unless hook\n" +
-                indent + "require hook\n" +
-                indent + "Daro::IntegrationKey.install!(" + installerVar + ")\n" +
-                indent + "# <<< Daro INTEGRATION KEY <<<\n";
-        }
-
-        // -- INTEGRATION KEY 주입 확인 (callbackOrder 51) --------------------
-        //
-        // 주입 자체는 `pod install` 안에서 정본 훅이 한다(order 45 가 걸어둔다).
-        // 문제는 **`pod install` 이 실패해도 Unity 빌드는 성공으로 끝난다**는 것이다
-        // — EDM4U 가 실패를 로그로만 남기고 BuildFailedException 을 던지지 않는다
-        // (실측: 훅이 raise 한 빌드가 `result=Succeeded` 로 끝났다).
-        //
-        // 그대로 두면 평문 자격증명 없는 바이너리가 나가고 앱은 기동 직후
-        // 크래시한다 — 빌드 로그를 안 읽으면 안 보인다. 그 창을 여기서 닫는다.
-        //
-        // 값이 비어 있는 것도 없는 것으로 친다. 봉투가 빈 `admobAppKey` 를 실어
-        // 오면 CLI 가 빈 `GADApplicationIdentifier` 를 쓰는데, 그것 역시 앱을
-        // 기동 직후 죽인다.
-        [PostProcessBuild(51)]
-        public static void VerifyIntegrationKeyInjected(BuildTarget target, string pathToBuiltProject)
+        // Run after EDM4U adds the Swift package product to the exported project.
+        // The tool is delivered inside the checksum-verified bridge artifact.
+        // Never decrypt keys in C# or modify the signed app's output plist.
+        [PostProcessBuild(100)]
+        public static void ResolvePackagesAndInjectIntegrationKey(BuildTarget target, string pathToBuiltProject)
         {
             if (target != BuildTarget.iOS) return;
-
             var settings = DaroSettingsLocator.FindOrNull();
-            if (settings == null) return;                                      // validator already blocked
-            if (string.IsNullOrWhiteSpace(settings.iosIntegrationKey)) return; // 같은 이유
+            if (settings == null || string.IsNullOrWhiteSpace(settings.iosIntegrationKey)) return;
 
-            // 이 빌드에서 `pod install` 이 안 돌았으면 아직 없는 것이 정상이다 —
-            // 나중에 누가 `pod install` 을 돌릴 때 Podfile 의 훅이 심는다.
-            // 여기서 판정하면 그 구성을 잘못 막는다.
-            if (!Directory.Exists(Path.Combine(pathToBuiltProject, "Pods")))
+            pathToBuiltProject = Path.GetFullPath(pathToBuiltProject);
+            var projectPath = Path.Combine(pathToBuiltProject, "Unity-iPhone.xcodeproj");
+            var packagesPath = Path.Combine(pathToBuiltProject, "DaroSourcePackages");
+            RunBuildTool("/usr/bin/xcodebuild",
+                "-resolvePackageDependencies -project " + QuoteArgument(projectPath) +
+                " -scheme Unity-iPhone -clonedSourcePackagesDirPath " + QuoteArgument(packagesPath),
+                pathToBuiltProject, "SwiftPM dependency resolution", 600000);
+
+            var tool = Path.Combine(packagesPath,
+                "artifacts/daro-ios-sdk/DaroObjCBridge/Scripts/daro");
+            if (!File.Exists(tool))
+                throw new BuildFailedException("[Daro] SwiftPM did not provide the DaroObjCBridge key tool. " +
+                    "Enable Swift Package Manager in External Dependency Manager > iOS Resolver settings " +
+                    "and export to a fresh folder.");
+
+            var plistPath = Path.Combine(pathToBuiltProject, "Info.plist");
+            RunBuildTool(tool, "platform-key --plist " + QuoteArgument(plistPath) + " --inject",
+                pathToBuiltProject, "INTEGRATION KEY injection", 30000);
+            VerifyInjectedKeys(plistPath);
+
+            // EDM4U links the product to UnityFramework. Its dynamic dependencies
+            // must also be embedded in the app that loads UnityFramework.
+            // Binary targets can live in artifacts/ or directly in checkouts/.
+            // Keep the checksum-verified vendor artifacts unchanged.
+            // SwiftPM already processes each XCFramework into BUILT_PRODUCTS_DIR.
+            // Embed that product to avoid a second ProcessXCFramework producer.
+            EmbedFrameworkPaths(pathToBuiltProject,
+                FindSwiftPackageDynamicFrameworkNames(packagesPath), PBXSourceTree.Build);
+            CopySwiftPackageResources(pathToBuiltProject);
+        }
+
+        private static void CopySwiftPackageResources(string pathToBuiltProject)
+        {
+            var pbxPath = PBXProject.GetPBXProjectPath(pathToBuiltProject);
+            var pbx = new PBXProject();
+            pbx.ReadFromFile(pbxPath);
+            var mainTargetGuid = pbx.GetUnityMainTargetGuid();
+            // Resource-bearing targets in the DaroObjCBridgeAds graph.
+            // Recheck these when updating the native dependency pin.
+            // Copy SwiftPM's processed bundles, including generated resources,
+            // rather than raw checkout directories or a second package link.
+            foreach (var bundle in new[] { "PrebidMobile_PrebidMobile.bundle", "AdsGlobalPackage_AdsGlobalPackage.bundle" })
             {
-                DaroLog.Warn("Build",
-                    "pod install did not run in this build — INTEGRATION KEY values are not in " +
-                    "Info.plist yet. The Podfile carries the injection hook, so they land when " +
-                    "pod install runs. Verify Info.plist after that step.");
-                return;
+                var fileGuid = pbx.AddFile(bundle, bundle, PBXSourceTree.Build);
+                pbx.AddFileToBuild(mainTargetGuid, fileGuid);
             }
+            pbx.WriteToFile(pbxPath);
+        }
 
-            var missing = MissingInjectedKeys(Path.Combine(pathToBuiltProject, "Info.plist"));
-            if (missing.Count > 0)
+        internal static List<string> FindSwiftPackageDynamicFrameworkNames(string packagesPath)
+        {
+            var xcframeworks = Directory.GetDirectories(packagesPath, "*.xcframework", SearchOption.AllDirectories);
+            return FindVendoredDynamicFrameworks(xcframeworks, packagesPath)
+                .SelectMany(relative => Directory.GetDirectories(
+                    Path.Combine(packagesPath, relative, "ios-arm64"), "*.framework"))
+                .Where(framework => IsDynamicMachO(Path.Combine(framework,
+                    Path.GetFileNameWithoutExtension(framework))))
+                .Select(Path.GetFileName).Distinct().ToList();
+        }
+
+        internal static string QuoteArgument(string value)
+            => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+        private static void RunBuildTool(string executable, string arguments, string workingDirectory,
+            string operation, int timeoutMs)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo
             {
-                throw new BuildFailedException(
-                    "[Daro] INTEGRATION KEY was not injected — Info.plist is missing " +
-                    string.Join(", ", missing) + ". pod install runs the injection hook, so a " +
-                    "failed pod install leaves the app without its ad credentials and it will " +
-                    "crash at launch. Read the pod install output above for the reason.");
+                FileName = executable,
+                Arguments = arguments,
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(start);
+                // Drain both streams concurrently; tool output may contain credentials.
+                var stdout = process.StandardOutput.ReadToEndAsync();
+                var stderr = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(timeoutMs))
+                {
+                    process.Kill();
+                    throw new BuildFailedException("[Daro] " + operation + " timed out. Retry the iOS export.");
+                }
+                System.Threading.Tasks.Task.WaitAll(stdout, stderr);
+                if (process.ExitCode != 0)
+                    throw new BuildFailedException("[Daro] " + operation + " failed (exit " +
+                        process.ExitCode + "). Check package access and the iOS INTEGRATION KEY, then retry.");
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                throw new BuildFailedException("[Daro] Cannot run " + operation +
+                    ". Verify Xcode is installed and the resolved Daro key tool is executable.");
             }
         }
 
-        // 정본 훅이 심어야 하는 네 값 중 없거나 빈 것.
+        internal static void VerifyInjectedKeys(string plistPath)
+        {
+            var missing = MissingInjectedKeys(plistPath);
+            if (missing.Count > 0)
+                throw new BuildFailedException("[Daro] INTEGRATION KEY was not injected — Info.plist is missing " +
+                    string.Join(", ", missing) + ". Correct the iOS INTEGRATION KEY and re-export.");
+        }
+
         internal static List<string> MissingInjectedKeys(string plistFullPath)
         {
             var plist = new PlistDocument();
@@ -279,9 +234,8 @@ namespace Daro.Editor
             plist.ReadFromFile(plistFullPath);
             var root = plist.root;
 
-            // DaroIntegrationKey(봉투)는 여기가 아니라 order 45 가 심는다 —
-            // pod install 이 그것을 읽어야 하는데 우리 50 과 EDM4U 의
-            // pod install 이 둘 다 50 이라 상대 순서가 없다.
+            // The envelope is written at order 45; the resolved SwiftPM tool
+            // injects credentials at order 100.
 
             // ATT description — inject when set. validator gates empty.
             if (!string.IsNullOrEmpty(settings.attPromptDescription))
@@ -369,6 +323,12 @@ namespace Daro.Editor
             if (!ShouldEmbedDynamicLibraries(pathToBuiltProject)) return;
 
             var frameworkRelPaths = FindVendoredDynamicFrameworks(xcframeworks, pathToBuiltProject);
+            EmbedFrameworkPaths(pathToBuiltProject, frameworkRelPaths);
+        }
+
+        private static void EmbedFrameworkPaths(string pathToBuiltProject, List<string> frameworkRelPaths,
+            PBXSourceTree sourceTree = PBXSourceTree.Source)
+        {
             if (frameworkRelPaths.Count == 0) return;
 
             var pbxPath = PBXProject.GetPBXProjectPath(pathToBuiltProject);
@@ -378,7 +338,7 @@ namespace Daro.Editor
 
             foreach (var rel in frameworkRelPaths)
             {
-                var fileGuid = pbx.AddFile(rel, rel);
+                var fileGuid = pbx.AddFile(rel, rel, sourceTree);
                 pbx.AddFileToEmbedFrameworks(mainTargetGuid, fileGuid);
             }
 

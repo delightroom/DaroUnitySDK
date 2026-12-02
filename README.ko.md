@@ -15,14 +15,17 @@ Daro Unity SDK는 Unity용 Daro 광고 미디에이션 어댑터입니다. 이 �
 
 ## 요구사항
 
-- Unity 2021.3 LTS 이상
+- Android: Unity 2021.3 LTS 이상 / iOS: Unity 2022.3 LTS 이상
 - 타깃 플랫폼에 맞는 Android Build Support 및/또는 iOS Build Support
+- iOS 내보내기: macOS 및 `xcode-select`로 선택한 Xcode 설치
 - EDM4U. Bootstrap installer가 자동으로 설치합니다.
 
 ## 의존성
 
 - Android는 prebuilt Unity wrapper AAR와 EDM4U가 해소하는 native mediation dependency를 사용합니다.
-- iOS dependency는 Xcode project 생성 시 EDM4U/CocoaPods를 통해 해소됩니다.
+- iOS dependency는 Xcode project 생성 시 EDM4U/SwiftPM을 통해 해소됩니다. EDM4U 1.2.187 이상에서 iOS Resolver의 Swift Package Manager 설정을 켜세요. 기존 CocoaPods 프로젝트에서는 새 폴더로 내보내세요.
+
+다른 CocoaPods 의존성이 없는 iOS 프로젝트는 **Assets → External Dependency Manager → iOS Resolver → Settings**에서 **CocoaPods Integration → None**으로 설정하세요. CocoaPods 도구 자동 설치와 빈 Podfile 생성을 끄고, EDM4U의 의존성 XML 로딩에 필요한 Podfile Generation은 켜둔 뒤 Editor를 재시작하세요. Daro 자체에는 CocoaPods가 필요하지 않습니다. 다른 플러그인이 Pods를 사용하면 해당 CocoaPods 통합은 유지하세요. 자세한 내용은 [해소 오류 진단](Documentation~/troubleshooting.md#edm4u--swiftpm--android-gradle-resolve-failures)을 참고하세요.
 
 ## 지원 광고 포맷
 

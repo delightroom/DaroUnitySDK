@@ -31,6 +31,8 @@ namespace Daro.Editor
         public void OnPreprocessBuild(BuildReport report)
         {
             Run(DaroSettingsLocator.FindOrNull(), report.summary.platform);
+            if (report.summary.platform == BuildTarget.iOS)
+                DaroEdmChecker.ValidateIosEnvironment();
         }
 
         // testable seam.
