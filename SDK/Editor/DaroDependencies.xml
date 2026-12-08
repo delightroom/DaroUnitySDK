@@ -51,7 +51,7 @@
 
                  Consumer app minSdk 23.
     -->
-    <remoteSwiftPackage url="https://github.com/delightroom/daro-ios-sdk.git" version="2.1.3">
+    <remoteSwiftPackage url="https://github.com/delightroom/daro-ios-sdk.git" version="2.1.4">
         <swiftPackage name="DaroObjCBridgeAds" />
     </remoteSwiftPackage>
     <androidPackages>
