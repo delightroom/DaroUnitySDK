@@ -218,6 +218,9 @@ namespace Daro.Editor
             // 이 설정을 제거하려면 iOS 실빌드에서 Swift 링크가 유지되는지 확인한다.
             pbx.SetBuildProperty(unityFrameworkGuid, "SWIFT_VERSION", "5.0");
 
+            // -ObjC 가 없으면 미디에이션 어댑터가 링크에서 빠져 AdMob·MAX 외 네트워크 광고가 나오지 않는다.
+            pbx.AddBuildProperty(unityFrameworkGuid, "OTHER_LDFLAGS", "-ObjC");
+
             pbx.WriteToFile(pbxPath);
         }
 
